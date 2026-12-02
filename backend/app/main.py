@@ -16,7 +16,8 @@ DATA = Path("data"); DOWNLOADS = DATA / "downloads"; EXPORTS = DATA / "exports"
 for p in (DOWNLOADS, EXPORTS): p.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="CLIPFORGE AI", version="1.0")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+allowed_origins=[origin.strip() for origin in os.getenv("CORS_ORIGINS", "*").split(",") if origin.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=allowed_origins, allow_methods=["*"], allow_headers=["*"])
 app.mount("/files", StaticFiles(directory=str(DATA), html=False), name="files")
 executor = ThreadPoolExecutor(max_workers=2)
 FFMPEG = shutil.which("ffmpeg")
