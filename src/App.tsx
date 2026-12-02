@@ -33,6 +33,8 @@ function App() {
   const [light, setLight] = useState(false)
   const [toast, setToast] = useState('')
   const [url, setUrl] = useState('')
+  const [urlInfo,setUrlInfo]=useState<any>(null)
+  const [analyzingUrl,setAnalyzingUrl]=useState(false)
   const [quality, setQuality] = useState('1080')
   const [format, setFormat] = useState('MP4')
   const [job, setJob] = useState<any>(null)
@@ -85,6 +87,18 @@ function App() {
         }
       }, 1000)
     } catch (err:any) { setToast(err.message || 'Backend unavailable') }
+  }
+
+  async function analyzeUrl(){
+    if(!url.trim()){setToast('Paste a video URL first');return}
+    setAnalyzingUrl(true);setUrlInfo(null)
+    try{
+      const res=await fetch(apiUrl('/api/analyze'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,quality,format})})
+      const data=await res.json()
+      if(!res.ok)throw new Error(data.detail||'URL analysis failed')
+      setUrlInfo(data);setToast(`${data.platform} link is ready`)
+    }catch(err:any){setToast(err.message||'URL analysis failed')}
+    finally{setAnalyzingUrl(false)}
   }
 
   async function uploadFile(file?: File) {
@@ -194,7 +208,7 @@ function App() {
             </div></section>
         </>}
 
-        {page === 'URL Downloader' && <section className="feature-page"><div className="feature-title"><div><h1>URL Downloader</h1><p>Download supported videos and audio legally.</p></div></div><div className="downloader-card"><label>Video URL</label><div className="url-row"><input value={url} onChange={e=>setUrl(e.target.value)} placeholder="Paste YouTube, TikTok, Vimeo or other supported URL"/><button onClick={startDownload}><Download size={16}/> Download</button></div><div className="options"><label>Quality<select value={quality} onChange={e=>setQuality(e.target.value)}><option>360</option><option>480</option><option>720</option><option>1080</option><option>1440</option><option>4K</option></select></label><label>Format<select value={format} onChange={e=>setFormat(e.target.value)}><option>MP4</option><option>MP3</option></select></label></div>{job && <div className="job-card"><div><strong>{job.status === 'completed' ? 'Download completed' : job.status === 'failed' ? 'Download failed' : 'Download in progress'}</strong><small>{job.error || job.url}</small></div><div className="progress"><i style={{width:`${job.progress || 0}%`}}/></div><span>{Math.round(job.progress || 0)}%</span>{job.output_path && <a href={apiUrl(`/api/download-file/${job.id}`)} download>Download file</a>}</div>}</div></section>}
+        {page === 'URL Downloader' && <section className="feature-page"><div className="feature-title"><div><h1>URL Downloader</h1><p>Public videos and reels from supported platforms.</p></div></div><div className="downloader-card"><div className="supported-platforms"><span>YouTube</span><span>Facebook</span><span>Instagram</span><span>TikTok</span><span>Vimeo</span><span>X / Twitter</span><span>LinkedIn</span></div><label>Video or Reel URL</label><div className="url-row"><input value={url} onChange={e=>{setUrl(e.target.value);setUrlInfo(null)}} placeholder="Paste a Facebook video, Instagram Reel, or supported URL"/><button className="analyze-button" onClick={analyzeUrl} disabled={analyzingUrl}>{analyzingUrl?'Checking…':'Analyze'}</button><button onClick={startDownload}><Download size={16}/> Download</button></div>{urlInfo && <div className="url-preview">{urlInfo.thumbnail && <img src={urlInfo.thumbnail} alt="Video thumbnail"/>}<div><strong>{urlInfo.title||'Video link ready'}</strong><small>{urlInfo.platform}{urlInfo.uploader?` · ${urlInfo.uploader}`:''}{urlInfo.duration?` · ${Math.floor(urlInfo.duration/60)}:${String(Math.floor(urlInfo.duration%60)).padStart(2,'0')}`:''}</small></div></div>}<div className="platform-note">Facebook and Instagram: public, accessible posts/reels only. Login-required, private, restricted, and DRM-protected media cannot be downloaded.</div><div className="options"><label>Quality<select value={quality} onChange={e=>setQuality(e.target.value)}><option>360</option><option>480</option><option>720</option><option>1080</option><option>1440</option><option>4K</option></select></label><label>Format<select value={format} onChange={e=>setFormat(e.target.value)}><option>MP4</option><option>MP3</option></select></label></div>{job && <div className="job-card"><div><strong>{job.status === 'completed' ? 'Download completed' : job.status === 'failed' ? 'Download failed' : 'Download in progress'}</strong><small>{job.error || job.url}</small></div><div className="progress"><i style={{width:`${job.progress || 0}%`}}/></div><span>{Math.round(job.progress || 0)}%</span>{job.output_path && <a href={apiUrl(`/api/download-file/${job.id}`)} download>Download file</a>}</div>}</div></section>}
 
         {page === 'Video Editor' && <section className="editor-page"><div className="editor-top"><button onClick={() => setPage('Dashboard')}>← Projects</button><strong>{projectName}</strong><div><button><Play size={15}/></button><button onClick={saveProject}>Save</button><button className="export" onClick={()=>setToast('Export queued')}>Export</button></div></div><div className="editor-body"><aside className="editor-tools">{['Media','Audio','Text','Effects','Transitions','Captions'].map((x,i)=><button className={i===0?'selected':''} key={x}>{i===0?<Folder size={17}/>:i===1?<Music2 size={17}/>:i===2?<Captions size={17}/>:<Sparkles size={17}/>}<span>{x}</span></button>)}</aside><div className="canvas-area"><div className="monitor"><div className="monitor-screen"><div className="monitor-landscape">{editorClip?<video src={editorClip.url} controls/>:<Play fill="currentColor" size={34}/>}</div></div><div className="monitor-controls"><button><Play size={15}/></button><span>00:00:00:00</span><button>Fullscreen</button></div></div></div><aside className="inspector"><h3>Transform</h3>{['Position X','Position Y','Scale','Rotation','Opacity'].map((x,i)=><label key={x}>{x}<input type={i<4?'number':'range'} defaultValue={[0,0,100,0,100][i]} /></label>)}</aside></div><div className="timeline"><div className="timeline-toolbar"><strong>Timeline</strong><button onClick={splitTimelineClip}>Split</button><button onClick={rippleDelete}>Ripple Delete</button></div><div className="tracks"><div className="track"><label><span>V1</span> Video</label><div className="track-line"><div className="clip video-clip">Main Video</div></div></div><div className="track"><label><span>A1</span> Audio</label><div className="track-line"><div className="clip audio-clip"><i/><i/><i/><i/><i/><i/><i/></div></div></div><div className="track"><label><span>T1</span> Text</label><div className="track-line"><div className="clip text-clip">Title</div></div></div></div></div></section>}
 

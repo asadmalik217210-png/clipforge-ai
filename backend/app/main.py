@@ -1,5 +1,6 @@
 import os, json, asyncio, subprocess, shutil
 from pathlib import Path
+from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,6 +32,26 @@ class DownloadRequest(BaseModel):
     quality: str = "1080"
     format: str = "MP4"
 
+PLATFORM_HOSTS = {
+    "YouTube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+    "Facebook": ("facebook.com", "fb.watch", "fb.com"),
+    "Instagram": ("instagram.com", "instagr.am"),
+    "TikTok": ("tiktok.com", "vm.tiktok.com", "vt.tiktok.com"),
+    "Vimeo": ("vimeo.com",),
+    "X / Twitter": ("x.com", "twitter.com", "t.co"),
+    "LinkedIn": ("linkedin.com",),
+}
+
+def detect_platform(url: str) -> str:
+    parsed=urlparse(url.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise HTTPException(400, "Enter a valid http or https video URL")
+    host=parsed.hostname.lower().removeprefix("www.")
+    for platform, domains in PLATFORM_HOSTS.items():
+        if any(host == domain or host.endswith("." + domain) for domain in domains):
+            return platform
+    raise HTTPException(400, "Supported URL platforms: YouTube, Facebook, Instagram, TikTok, Vimeo, X/Twitter, and LinkedIn")
+
 @app.get("/api/health")
 def health(): return {"status":"ok", "service":"CLIPFORGE AI"}
 
@@ -44,6 +65,7 @@ def dashboard():
 @app.post("/api/analyze")
 def analyze(payload: DownloadRequest):
     try:
+        requested_platform=detect_platform(payload.url)
         with yt_dlp.YoutubeDL({"quiet":True, "skip_download":True, "noplaylist":True}) as ydl:
             info=ydl.extract_info(payload.url, download=False)
         formats=[]
@@ -51,12 +73,18 @@ def analyze(payload: DownloadRequest):
             if f.get("height"):
                 h=f["height"]
                 if h not in [x["height"] for x in formats]: formats.append({"height":h, "format_id":f.get("format_id"), "ext":f.get("ext")})
-        return {"title":info.get("title"), "thumbnail":info.get("thumbnail"), "duration":info.get("duration"), "uploader":info.get("uploader"), "platform":info.get("extractor_key"), "formats":sorted(formats,key=lambda x:x["height"])}
-    except Exception as exc: raise HTTPException(400, f"Could not analyze URL: {exc}")
+        return {"title":info.get("title"), "thumbnail":info.get("thumbnail"), "duration":info.get("duration"), "uploader":info.get("uploader"), "platform":requested_platform, "extractor":info.get("extractor_key"), "formats":sorted(formats,key=lambda x:x["height"])}
+    except HTTPException: raise
+    except Exception as exc:
+        message=str(exc)
+        if requested_platform in ("Instagram", "Facebook"):
+            message += " Public posts/reels/videos only; login-required, private, age-restricted, or DRM-protected media cannot be accessed."
+        raise HTTPException(400, f"Could not analyze {requested_platform} URL: {message}")
 
 def run_download(job_id:int, url:str, quality:str, fmt:str):
     db=SessionLocal()
     try:
+        platform=detect_platform(url)
         job=db.query(Job).get(job_id); job.status="running"; db.commit()
         def hook(d):
             if d.get("status")=="downloading" and d.get("downloaded_bytes"):
@@ -64,7 +92,7 @@ def run_download(job_id:int, url:str, quality:str, fmt:str):
                 job.progress=round(d["downloaded_bytes"]*100/total,2) if total else 0
                 db.commit()
         out=str(DOWNLOADS / "%(title).80s-%(id)s.%(ext)s")
-        opts={"outtmpl":out,"noplaylist":True,"progress_hooks":[hook],"continuedl":True,"ffmpeg_location":FFMPEG}
+        opts={"outtmpl":out,"noplaylist":True,"progress_hooks":[hook],"continuedl":True,"ffmpeg_location":FFMPEG,"socket_timeout":30,"retries":3,"fragment_retries":3}
         if fmt.upper()=="MP3":
             opts.update({"format":"bestaudio/best","postprocessors":[{"key":"FFmpegExtractAudio","preferredcodec":"mp3","preferredquality":"192"}]})
         else:
@@ -73,7 +101,16 @@ def run_download(job_id:int, url:str, quality:str, fmt:str):
             opts["merge_output_format"]="mp4"
         with yt_dlp.YoutubeDL(opts) as ydl:
             info=ydl.extract_info(url, download=True)
-            job.output_path=ydl.prepare_filename(info)
+            candidates=[]
+            if info.get("filepath"): candidates.append(Path(info["filepath"]))
+            candidates.extend(Path(item["filepath"]) for item in info.get("requested_downloads",[]) if item.get("filepath"))
+            prepared=Path(ydl.prepare_filename(info)); candidates.extend((prepared,prepared.with_suffix(".mp4"),prepared.with_suffix(".mkv")))
+            existing=next((path for path in candidates if path.exists() and path.is_file()),None)
+            if existing is None:
+                matches=list(DOWNLOADS.glob(f"*{info.get('id','')}*"))
+                existing=next((path for path in matches if path.is_file() and not path.name.endswith((".part",".ytdl"))),None)
+            if existing is None: raise FileNotFoundError(f"{platform} download finished but output file could not be located")
+            job.output_path=str(existing)
         job.status="completed"; job.progress=100
         db.commit()
     except Exception as exc:
@@ -82,6 +119,7 @@ def run_download(job_id:int, url:str, quality:str, fmt:str):
 
 @app.post("/api/downloads")
 def create_download(payload: DownloadRequest):
+    detect_platform(payload.url)
     db=SessionLocal()
     try:
         job=Job(kind="download",url=payload.url,status="queued"); db.add(job); db.commit(); db.refresh(job)
