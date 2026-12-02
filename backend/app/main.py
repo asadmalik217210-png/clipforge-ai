@@ -83,6 +83,7 @@ def analyze(payload: DownloadRequest):
 
 def run_download(job_id:int, url:str, quality:str, fmt:str):
     db=SessionLocal()
+    platform="video platform"
     try:
         platform=detect_platform(url)
         job=db.query(Job).get(job_id); job.status="running"; db.commit()
@@ -114,7 +115,10 @@ def run_download(job_id:int, url:str, quality:str, fmt:str):
         job.status="completed"; job.progress=100
         db.commit()
     except Exception as exc:
-        job.status="failed"; job.error=str(exc); db.commit()
+        job.status="failed"; job.error=str(exc)
+        if platform in ("Facebook", "Instagram"):
+            job.error += " Only public, accessible posts/reels can be downloaded; login-required or private media is not supported."
+        db.commit()
     finally: db.close()
 
 @app.post("/api/downloads")
